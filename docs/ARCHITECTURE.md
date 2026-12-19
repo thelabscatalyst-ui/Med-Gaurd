@@ -82,7 +82,7 @@ router file, one template partial and one CSP line.
 
 | # | ClinicOS change | Purpose |
 |---|---|---|
-| C1 | Postgres role `medguard_reader`: `SELECT` on the listed tables only, `CONNECTION LIMIT 2` | The data pipe. Can't write, can't see auth tables |
+| C1 | Postgres role `medguard_reader`: column-level `SELECT` on the listed columns only, `CONNECTION LIMIT 2`, read-only + timeouts by default. One SQL script run by hand (`contract/clinicos_reader.sql`), no code change | The data pipe. Can't write, can't see auth tables, secret tokens or notes |
 | C2 | Ed25519 signing key (env var) + `GET /.well-known/jwks.json` | MedGuard verifies tokens with the **public** key only |
 | C3 | `POST /medguard/token` (cookie-authenticated, CSRF-protected) | Mints a 5-minute token for the logged-in doctor |
 | C4 | "Ask MedGuard" panel (template partial + JS) | The copilot UI inside the dashboard |
@@ -94,8 +94,9 @@ router file, one template partial and one CSP line.
 key, it could forge ClinicOS login sessions. With a separate asymmetric key, MedGuard
 can verify tokens but never mint them.
 
-The contract is written down in `docs/INTEGRATION_CONTRACT.md`, versioned. MedGuard
-has a **contract test** that runs before every sync: if a column MedGuard depends on is
+The contract is written down in `docs/INTEGRATION_CONTRACT.md` (v1.0, M2), versioned,
+with the exact column list in `app/contract/clinicos.py`. MedGuard has a **contract test**
+(built in M3) that runs before every sync: if a column MedGuard depends on is
 missing or changed type, the sync stops and alerts instead of quietly loading
 garbage.
 
@@ -461,7 +462,7 @@ grows alongside.
 
 | Pillar | Target | How |
 |---|---|---|
-| **Corpus scale** | v1 (Dec 3): 25–40 core docs, ~2.5k–4k pages. Full: ~120–230 docs, ~8k–15k pages, ~25k–50k chunks | Official sources only (India Code, e-Gazette, CDSCO, NPPA, CPCB, MeitY, NMC, IRDAI, clinicalestablishments.gov.in): clinic registration and minimum standards, drug rules and schedules, NPPA/NLEM price tables, DPDP, waste, PCPNDT/MTP, infection control, GST/consumer law, IRDAI + retail policy wordings, 3–5 states. Collected via `corpus/manifest.yaml` + a collector script. PDFs live in a private GCS bucket; the repo holds only the manifest (URL, hash, version) |
+| **Corpus scale** | v1: 25–40 core docs, ~2.5k–4k pages. Full: ~120–230 docs, ~8k–15k pages, ~25k–50k chunks | Official sources only (India Code, e-Gazette, CDSCO, NPPA, CPCB, MeitY, NMC, IRDAI, clinicalestablishments.gov.in): clinic registration and minimum standards, drug rules and schedules, NPPA/NLEM price tables, DPDP, waste, PCPNDT/MTP, infection control, GST/consumer law, IRDAI + retail policy wordings, 3–5 states. Collected via `corpus/manifest.yaml` + a collector script. PDFs live in a private GCS bucket; the repo holds only the manifest (URL, hash, version) |
 | **Tenant scale** | 20 live clinics | Clinic simulator (M12): GP, pediatric, dental and ortho; 1–4 doctors; Tier-2/3; several states; realistic rhythms (Monday rush, seasonal spikes, no-shows, partial payments). It drives ClinicOS's HTTP interface only and avoids email-sending flows (Resend quota) |
 | **Load** | SLOs at 20 concurrent clinics | Locust or k6: baseline, ramp, spike, 1-hour soak. A stub LLM for infrastructure tests, the real LLM for quota tests. Expected failures: Vertex 429s, Cloud SQL connection limits, cold starts, noisy neighbours, sync lag |
 | **Resilience** | Graceful degradation | Chaos runs: DB down, slow LLM, stale sync. The system answers partially or refuses cleanly, never with a 500 |

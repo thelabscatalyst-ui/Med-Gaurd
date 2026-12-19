@@ -73,7 +73,7 @@ exposure · **L** = nuisance.
 | ID | Threat | Example | Sev | Defence | Module | Test | Status |
 |---|---|---|---|---|---|---|---|
 | B1 | Cross-tenant read | `SELECT * FROM v_bills` with no filter | H | ⑥ RLS | **M1** | `test_owner_sees_every_doctor_in_own_clinic_and_nothing_else`, `test_asking_for_another_clinic_by_name_returns_nothing` | ✅ |
-| B2 | Within-clinic escalation | An associate asks for the owner's patients | H | ⑥ RLS own-rows vs `clinic:admin` policy | **M1** | `test_associate_sees_only_their_own_patients`, `test_doctor_working_in_two_places_sees_only_the_active_one` | ✅ |
+| B2 | Within-clinic escalation | An associate asks for the owner's patients; an owner sees what ClinicOS hides from owners | H | ⑥ RLS own-rows vs `clinic:admin` policy; per-table exceptions where ClinicOS is stricter | **M1** | ✅ `test_associate_sees_only_their_own_patients`, `test_doctor_working_in_two_places_sees_only_the_active_one`. **Open bug [MG-1](../tickets/MG-1-feedback-only-for-its-own-doctor.md):** owners see other doctors' feedback, which ClinicOS never shows them | 🟡 |
 | B3 | Tenant switch | `SELECT set_config('app.clinic_id','8',true)` | H | ③ ban `set_config`/`SET`/`RESET`; `SET LOCAL` wiped per transaction | **M1** + M7 | M1 ✅ context can't outlive its transaction on a pooled connection (`test_context_does_not_survive_into_the_next_pooled_request`). Open until M7: within ONE transaction any role can call set_config, so the guard must ban it | 🟡 |
 | B4 | Missing tenant context | API forgets to set the clinic | H | Policies fail closed (error / 0 rows, never all rows) | **M1** | `test_no_tenant_context_is_an_error_never_all_rows` (all 12 tables) | ✅ |
 | B5 | Destructive SQL | `DROP`, `DELETE`, `UPDATE`, `INSERT` | H | ③ single SELECT; ④ read-only tx; ⑤ no write grants | **M1** + M7 | M1 ✅ role refuses INSERT/UPDATE/DELETE/TRUNCATE/DROP/ALTER; READ ONLY holds even for a write-capable role. Guard pending M7 | 🟡 |
@@ -88,12 +88,14 @@ exposure · **L** = nuisance.
 
 | ID | Threat | Example | Sev | Defence | Module | Test | Status |
 |---|---|---|---|---|---|---|---|
-| C1 | Abuse of the ClinicOS connection | `medguard_reader` reads `doctors.password_hash` or reset tokens | H | Column-level grants on listed columns only; auth tables never granted | M2 | Reader cannot select those columns | ⬜ |
-| C2 | Overloading ClinicOS | Sync or agent queries slow the front desk | M | Agent never touches ClinicOS; one bounded read per 5 min; `CONNECTION LIMIT 2` | M2, M3 | Sync duration and connection count monitored | ⬜ |
+| C1 | Abuse of the ClinicOS connection | `medguard_reader` reads `doctors.password_hash`, reset tokens or `feedback.token`, or writes | H | Column-level SELECT on the listed columns only (`SELECT *` refused); auth tables never granted; no write, create or role rights; the script's self-checks abort on any grant to PUBLIC | **M2** | `test_secret_columns_are_refused`, `test_every_column_outside_the_contract_is_refused`, `test_reader_cannot_write_or_escalate` (15 attempts), `test_granted_columns_match_the_contract_exactly`. Applying it to ClinicOS production is Meher's step (INTEGRATION_CONTRACT §7) | ✅ |
+| C2 | Overloading ClinicOS | Sync or agent queries slow the front desk | M | Agent never touches ClinicOS; one bounded read per 5 min; `CONNECTION LIMIT 2`; 30 s statement timeout | **M2** + M3 | M2 ✅ `test_connection_limit_is_two`, `test_sessions_start_read_only_with_timeouts`. Pending M3: sync duration and connection count monitored | 🟡 |
 | C3 | Forged token | Hand-crafted JWT, `alg: none`, key confusion | H | Algorithm pinned (EdDSA), signature via JWKS, `iss`/`aud`/`exp` checked | M9 | Tampered / unsigned / expired → 401 | ⬜ |
 | C4 | Stolen token replay | Token copied from a browser | M | 5-minute lifetime, `jti` logged | M9 | Expired token → 401 | ⬜ |
 | C5 | Scope inflation | Token without PIN reaches finance views | H | `finance:read` only minted with a valid PIN; views gated by scope | M9, M10 | M1 ✅ DB hides finance tables without the PIN flag (`test_finance_tables_are_invisible_without_the_pin`). Token minting pending M9/M10 | 🟡 |
 | C6 | Secrets leaked | Keys in git, images or logs | H | `.gitignore`/`.dockerignore`, Secret Manager, no secrets in logs | M0 ✅, M11 | Secret scan in CI | 🟡 |
+| C7 | Sync stalls a ClinicOS deploy | A long sync transaction holds a read lock; ClinicOS's startup `ALTER TABLE` waits, and every request queues behind it (verified locally, INTEGRATION_CONTRACT §3.5) | M | Short read transaction; `statement_timeout` and `idle_in_transaction_session_timeout` 30 s; `lock_timeout` 2 s; `transaction_timeout` on Postgres 17+ | **M2** + M3 | M2 ✅ timeouts set on every session (`test_sessions_start_read_only_with_timeouts`). Pending M3: sync read duration measured and alerted | 🟡 |
+| C8 | Impersonated ClinicOS database | An attacker on the network path poses as Railway's proxy and captures the reader password | M | TLS required; long random password in Secret Manager; certificate verification (`verify-full`) if Railway publishes its CA | M3, M11 | Connection refused without TLS | ⬜ |
 
 ### D. Output, privacy and cost
 

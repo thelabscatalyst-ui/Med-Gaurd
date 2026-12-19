@@ -20,9 +20,17 @@ future extension, not a claim.
 - **Owner:** Meher. Claude works as the junior engineer: one module at a time, each
   explained (what it does, why, what alternatives were considered), and Meher signs
   off before the next module starts. Never generate the whole codebase in one go.
-- **Goal:** enterprise quality. **Target: core v1 (M0–M11) deployed with real eval numbers by
-  ~2026-12-03.** M12–M16 (20-clinic simulator, full ~120–230-doc corpus, load/chaos, scorecard) follow.
-  Resume claims cover only what is actually done and measured.
+- **Goal:** enterprise quality. **No deadline (Meher, 2026-11-28): own pace, and
+  understanding comes before speed.** Order: core v1 (M0–M11) deployed with real eval
+  numbers, then M12–M16 (20-clinic simulator, full ~120–230-doc corpus, load/chaos,
+  scorecard). Resume claims cover only what is actually done and measured.
+- **Working like a company (2026-11-28):** Meher learns by doing tickets in `tickets/`
+  (written like real work tickets). **Meher can't write code yet and does the thinking.** On a
+  ticket Meher understands, plans and decides; Claude types only what Meher decided, one
+  small piece at a time, and Meher explains each piece back before it's kept. Skill levels
+  0–4 (explain → predict → fill a blank → edit → write) raise how much Meher types over time;
+  each ticket states its level. Claude still builds new modules, then writes tickets on them.
+  Workflow: `tickets/README.md`.
 - **GitHub:** `origin` = github.com/thelabscatalyst-ui/Med-Gaurd. The folder and repo are
   spelled "Gaurd"; the product is "MedGuard". Leave the folder name alone.
 
@@ -34,8 +42,8 @@ future extension, not a claim.
 3. `docs/PROPOSAL.md`: the discovery brief and solution proposal (FDE-style).
 4. `docs/THREAT_MODEL.md`: threats, defences, tests and status. Update it in every module.
 5. `docs/MIGRATIONS.md`: migration rules, techniques and the review checklist.
-6. `docs/INTEGRATION_CONTRACT.md`: *(to be written in M2)* the exact ClinicOS ↔
-   MedGuard contract.
+6. `docs/INTEGRATION_CONTRACT.md`: the exact ClinicOS ↔ MedGuard contract (v1.0, M2):
+   which columns MedGuard reads, the reader role, the token, the panel, how to change it.
 7. `Project Structure.txt`: leftover from the original Gemini blueprint (the blueprint
    itself was deleted 2026-11-23). **Superseded; history only.** It assumed a hospital
    system (departments, pre-auth, admissions) that ClinicOS doesn't have.
@@ -105,15 +113,17 @@ D3–D10 accepted 2026-11-23 (Meher read the v2 docs and said to start building)
 - **ACCEPTED D15. Threat model is a living doc** (`docs/THREAT_MODEL.md`). Every threat
   gets a defence, a module and a test; update its status column as modules land.
 - **ACCEPTED D12. Enterprise readiness is measured, not claimed:** ~120–230 official docs
-  (~8k–15k pages; 25–40 by Dec 3), 20 simulated clinics, load and chaos tests, a 6-level question ladder, and a published
+  (~8k–15k pages; 25–40 for v1), 20 simulated clinics, load and chaos tests, a 6-level question ladder, and a published
   scorecard. See ARCHITECTURE §14.
 
 ## Build log (see ARCHITECTURE.md §12 for "done when")
 - [x] M0 Skeleton, config, Docker, local Postgres + pgvector, `/health/live` + `/health/ready`
       (2026-11-23; see FAILURES.md for the pool-recovery bug)
 - [x] M1 Schemas, roles, RLS, migrations (Alembic), tenant context, 46 attack tests
-      (2026-11-26, awaiting Meher's review; 3 failures logged in FAILURES.md)
-- [ ] M2 Integration contract doc + ClinicOS read-only role
+      (2026-11-26, committed by Meher; 3 failures logged in FAILURES.md)
+- [x] M2 Integration contract doc + ClinicOS read-only role, 54 + 5 tests
+      (2026-11-28, awaiting Meher's review. **Not yet applied to ClinicOS production**:
+      Meher runs `contract/clinicos_reader.sql` there, INTEGRATION_CONTRACT §7)
 - [ ] M3 `clinicos-sync` (contract test, pseudonymize, hash-diff)
 - [ ] M4 Semantic views
 - [ ] M5 Regulatory doc ingestion
@@ -134,8 +144,18 @@ D3–D10 accepted 2026-11-23 (Meher read the v2 docs and said to start building)
   the RLS context (`set_config(..., true)` = SET LOCAL; read-only by default)
 - `migrations/` (Alembic, raw SQL): 0001 schemas + hardening · 0002 roles + `medguard.ctx_*()`
   · 0003 `ops` tables + RLS · 0004 `identity_vault` + RLS. Rules: `docs/MIGRATIONS.md`.
+- `app/contract/clinicos.py`: `READ_COLUMNS`, the ONLY list of ClinicOS columns MedGuard
+  reads (contract v1.0). `contract/clinicos_reader.sql` (run by hand on ClinicOS's DB) and
+  INTEGRATION_CONTRACT §3.2 must match it; tests enforce both.
 - `tests/`: unit tests need no Docker; `-m integration` needs `docker compose up -d db` and
-  builds its own throwaway DBs (`medguard_test`, `medguard_migrations_test`) via `tests/pg.py`
+  builds its own throwaway DBs (`medguard_test`, `medguard_migrations_test`,
+  `clinicos_contract_test`, `clinicos_contract_drift_test`) via `tests/pg.py`.
+  `tests/fixtures/clinicos_schema.sql` is a hand copy of ClinicOS's schema (structure only).
+
+**ClinicOS reader (M2):** `medguard_reader` is cluster-wide like the other roles. Locally the
+tests give it a random password and leave it NOLOGIN afterwards. Its session defaults
+(read-only, timeouts) are safety belts the role can change itself; the column-level grants
+are the lock. The script resets settings (`RESET ALL`) and grants on every run.
 
 **Database security model (M1):**
 - Roles (NOLOGIN until M7/M9 adds credentials; cluster-wide, never dropped by downgrade):
@@ -193,3 +213,16 @@ docker compose up -d --build             # db :5433 → migrate job → api :808
   tests; sabotage runs (USING true / no FORCE / old finance fn) each caught. FAILURES.md:
   silent-rollback env.py bug, finance short-circuit, SET ROLE test-harness limit.
   THREAT_MODEL: 7 ✅, 6 🟡, 14 ⬜.
+- 2026-11-28: M2 built. docs/INTEGRATION_CONTRACT.md v1.0 (data, identity and UI contracts,
+  versioning, operations), `app/contract/clinicos.py`, `contract/clinicos_reader.sql`
+  (column-level grants on 12 tables, self-checks, all-or-nothing, re-runnable), ClinicOS
+  schema fixture. Tests log in AS the role: 54 integration + 5 unit; sabotage runs (leak
+  password_hash / drop read-only default / drop RESET ALL / doc drift) each caught. Verified
+  that a sync read blocks ClinicOS's startup ALTERs (§3.5). Found: prescriptions and feedback
+  have no clinic_id; ops.visits.created_at has no source (fix in M3). FAILURES.md: two new
+  entries. THREAT_MODEL: 29 threats (C7, C8 added), 8 ✅, 8 🟡, 13 ⬜.
+- 2026-11-28: Deadline removed (own pace). Company-style tickets started in `tickets/`
+  (Meher writes the code, Claude reviews). Found while writing MG-1: ClinicOS shows feedback
+  only to its own doctor, but `ops.feedback` lets clinic owners see every doctor's feedback
+  (breaks ARCHITECTURE §4.3). B2 back to 🟡 until MG-1 lands: 7 ✅, 9 🟡, 13 ⬜. Order from
+  here: MG-1 → MG-4 (onboarding on M0–M2), then M3.

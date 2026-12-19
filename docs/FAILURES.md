@@ -15,6 +15,51 @@ Template:
 
 ---
 
+## 2026-11-28 · M2 · Re-running the reader script didn't fully reset the role
+- **Symptom:** a sabotage run deleted the `default_transaction_read_only = on` line from
+  `contract/clinicos_reader.sql`. Every test still passed: new sessions were still
+  read-only.
+- **Root cause:** `ALTER ROLE … SET` stores the default **on the role**, and it stays there
+  until someone resets it. Deleting the line didn't remove the setting from the earlier
+  run. Worse, Postgres lets a role change its *own* defaults, so a misbehaving sync could
+  switch off its read-only default or give itself 1 GB of `work_mem`, and re-running the
+  script wouldn't have undone extra settings like that. The header promised "every run
+  resets the role to exactly this contract", and that wasn't true for settings.
+- **Fix:** the script now runs `ALTER ROLE medguard_reader RESET ALL` (plus the per-database
+  variant) before setting the defaults again.
+  `test_rerunning_the_script_restores_defaults_the_role_switched_off_itself` has the role
+  change its own defaults, re-runs the script, and checks they're back. Proven: without
+  `RESET ALL`, exactly that test fails.
+- **Lesson:** a sabotage run that *passes* is the most useful kind: it shows a promise the
+  code doesn't keep. "Reset to exactly X" means removing everything that isn't X, not
+  just re-applying X. And session defaults are safety belts, not locks: the role can
+  change them itself, so security rests on privileges.
+
+## 2026-11-28 · M2 · A self-check crashed on things it was meant to skip
+- **Symptom:** the first run of the reader script failed with
+  `"pg_toast_30530" is not a sequence`. The all-or-nothing design worked: the
+  transaction rolled back and nothing changed.
+- **Root cause:** the check `WHERE c.relkind = 'S' AND has_sequence_privilege(...)`
+  assumed Postgres would filter to sequences *before* calling the function. Postgres
+  doesn't promise that order, and it called `has_sequence_privilege` on a TOAST table,
+  which raises an error. This is the same lesson as the M1 "cheap false" failure, from the
+  other side.
+- **Fix:** each privilege function now sits inside `CASE WHEN <kind filter> THEN … ELSE
+  false END`. `CASE` does evaluate in order.
+- **Lesson:** in SQL, `AND` doesn't mean "check the left side first". When a function is
+  only safe for some rows, guard it with `CASE`.
+
+## 2026-11-28 · M2 · An M1 mirror column has no source in ClinicOS
+- **Symptom:** while listing exactly which ClinicOS columns MedGuard reads, there was no
+  `created_at` in ClinicOS's `visits` table, yet M1's `ops.visits` has one.
+- **Root cause:** in M1 I wrote the mirror columns from ClinicOS's models, but added
+  `created_at` to `visits` by pattern (most tables have one) instead of checking.
+- **Fix:** documented in INTEGRATION_CONTRACT §3.4. A new migration in M3 removes the
+  column (migration 0003 is committed, so it can't be edited, MIGRATIONS rule 1). M3 will
+  add a test that every `ops` column maps to a contract column or a documented derivation.
+- **Lesson:** a mirror must be derived from the source, column by column. Now there is a
+  machine-readable source (`app/contract/clinicos.py`) to check against.
+
 ## 2026-11-26 · M1 · `alembic current` failed on Meher's first try
 - **Symptom:** `uv run alembic current` crashed with `ValidationError … database_url
   Field required`.

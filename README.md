@@ -6,7 +6,8 @@ per-clinic isolation, citations and LLM-native observability. Built on Google Cl
 
 > What it is and isn't: [docs/POSITIONING.md](docs/POSITIONING.md).
 >
-> Status: **M1: database schemas, roles and Row-Level Security.** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
+> Status: **M2: integration contract with ClinicOS and its read-only database role**
+> ([docs/INTEGRATION_CONTRACT.md](docs/INTEGRATION_CONTRACT.md)). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
 > design and [docs/PROPOSAL.md](docs/PROPOSAL.md) for the problem it solves.
 
 ## Run locally
